@@ -72,7 +72,7 @@ poetry_project <- function() {
 
 poetry_python <- function(project, poetry = poetry_exe()) {
 
-  poetry <- normalizePath(poetry)
+  poetry <- canonical_path(poetry)
 
   # move to project directory
   owd <- setwd(project)
