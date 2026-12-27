@@ -10,6 +10,9 @@
   Boolean columns in bulk using `to_numpy()` and `isna()`. It allocates
   the R vector once, even when large integers require doubles.
 
+- Poetry environment discovery now uses the executable configured with
+  `reticulate.poetry.exe` (@greglum).
+
 - Automatic conversion of Python function results now skips a temporary R
   wrapper for values such as scalars, lists, and NumPy arrays. This speeds up
   short calls and lets Python release large results without waiting for R's

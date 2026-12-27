@@ -1,5 +1,17 @@
 context("poetry")
 
+test_that("Poetry discovery uses the configured executable outside PATH", {
+  skip_on_os("windows")
+  project <- withr::local_tempdir()
+  poetry <- file.path(project, "custom-poetry")
+  writeLines(c("#!/bin/sh", "pwd"), poetry)
+  Sys.chmod(poetry, "0755")
+  withr::local_options(reticulate.poetry.exe = poetry)
+  withr::local_envvar(PATH = withr::local_tempdir())
+
+  expect_equal(poetry_python(project), virtualenv_python(project))
+})
+
 test_that("reticulate uses the Poetry-configured version of Python", {
 
   if (!nzchar(Sys.which("poetry")))

@@ -40,7 +40,7 @@ poetry_config <- function(required_module) {
 
   }
 
-  python <- poetry_python(project)
+  python <- poetry_python(project, poetry)
   python_config(python, required_module, forced = "Poetry")
 
 }
@@ -70,14 +70,16 @@ poetry_project <- function() {
 
 }
 
-poetry_python <- function(project) {
+poetry_python <- function(project, poetry = poetry_exe()) {
+
+  poetry <- normalizePath(poetry)
 
   # move to project directory
   owd <- setwd(project)
   on.exit(setwd(owd), add = TRUE)
 
   # ask poetry where the virtual environment lives
-  envpath <- system2("poetry", c("env", "info", "--path"), stdout = TRUE)
+  envpath <- system2(poetry, c("env", "info", "--path"), stdout = TRUE)
 
   # resolve python from this path
   virtualenv_python(envpath)
