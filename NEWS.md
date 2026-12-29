@@ -81,8 +81,7 @@
   short calls and lets Python release large results without waiting for R's
   garbage collector.
 
-- `iterate()` is now much faster, especially without a custom function
-  (@greglum).
+- `iterate()` is now much faster with its default function (@greglum).
 
 - Calling a Python function or reading a Python property from R now preserves
   the random seed restored by `withr::with_seed()` in an R callback.

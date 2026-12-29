@@ -5495,9 +5495,9 @@ SEXP py_iterate(PyObjectRef x, Function f, bool simplify = true) {
   // loop over it
   while (true) {
 
-    // calling an R function checks for interrupts
+    // calling an R function checks for interrupts and time limits
     if (is_identity && list_size % 1024 == 0)
-      Rcpp::checkUserInterrupt();
+      Rcpp::unwindProtect([] { R_CheckUserInterrupt(); return R_NilValue; });
 
     // check next item
     PyObjectPtr item(PyIter_Next(iterator));
