@@ -1493,8 +1493,14 @@ PyObject* pandas_arrays () {
 }
 
 bool is_pandas_na_like(PyObject* x, PyObject* na) {
-  const static PyObject* np_nan = PyObject_GetAttrString(numpy(), "nan");
-  return x == na || x == Py_None || x == np_nan;
+  if (PyUnicode_CheckExact(x))
+    return false;
+  if (x == na || x == Py_None)
+    return true;
+  // np.nan is not the only NaN object, for example after unpickling.
+  // np.float64 is a subclass of float.
+  return PyObject_TypeCheck(x, (PyTypeObject*)Py_TYPE(Py_Float)) &&
+    ISNAN(PyFloat_AsDouble(x));
 }
 
 void set_string_element(SEXP rArray, int i, PyObject* pyStr, PyObject* na) {
