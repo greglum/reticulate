@@ -5471,35 +5471,32 @@ SEXP py_iter_next(PyObjectRef iterator, RObject completed) {
 // [[Rcpp::export]]
 SEXP py_iterate(PyObjectRef x, Function f, bool simplify = true) {
 
+  GILScope _gil;
+
   SEXP out;
   { // open scope so we can invoke c++ destructors before
     // calling UNPROTECT on the out object
 
-  GILScope _gil;
+  // List to return, extended as needed
+  RObject list = Rf_allocVector(VECSXP, 64);
+  R_xlen_t list_size = 0;
+
+  // skip the default function, unless it's being traced
+  bool is_identity = !Rf_isObject(f) &&
+    (SEXP) f == reticulate_get_var(Rf_install("identity"), R_BaseEnv);
 
   // get the iterator
   PyObjectPtr iterator(PyObject_GetIter(x));
   if (iterator.is_null())
     throw PythonException(py_fetch_error());
 
-  bool is_identity = !Rf_isObject(f) &&
-    SEXP(f) == reticulate_get_var(Rf_install("identity"), R_BaseEnv);
   bool convert(x.convert());
   int outType = simplify && convert ? NILSXP : VECSXP;
-  bool fast = is_identity && outType != VECSXP;
-
-  RObject buf(R_NilValue);
-  R_xlen_t n = 0, cap = 0;
-  auto grow = [&](int type) {
-    if (n == cap) {
-      cap = cap < 32 ? 64 : cap * 2;
-      buf = buf == R_NilValue ? Rf_allocVector(type, cap) : Rf_xlengthgets(buf, cap);
-    }
-  };
-
   // loop over it
   while (true) {
-    if (reticulate::signals::getInterruptsPending() || (n > 0 && (n & 1023) == 0))
+
+    // calling an R function checks for interrupts
+    if (is_identity && list_size % 1024 == 0)
       Rcpp::checkUserInterrupt();
 
     // check next item
@@ -5513,38 +5510,8 @@ SEXP py_iterate(PyObjectRef x, Function f, bool simplify = true) {
         break;
     }
 
-    if (fast) {
-      int scalar = r_scalar_type(item);
-      int ival = 0;
-      if (scalar == INTSXP && !py_long_as_int(item, &ival))
-        scalar = REALSXP;
-      if (scalar != NILSXP && (outType == NILSXP || scalar == outType)) {
-        outType = scalar;
-        grow(outType);
-        switch (outType) {
-        case LGLSXP:  LOGICAL(buf)[n] = item.get() == Py_True; break;
-        case INTSXP:  INTEGER(buf)[n] = ival; break;
-        case REALSXP: REAL(buf)[n] = PyFloat_Check(item) ? PyFloat_AsDouble(item) : py_long_as_double(item); break;
-        case CPLXSXP:
-          COMPLEX(buf)[n].r = PyComplex_RealAsDouble(item);
-          COMPLEX(buf)[n].i = PyComplex_ImagAsDouble(item);
-          break;
-        case STRSXP:  SET_STRING_ELT(buf, n, as_r_char(item)); break;
-        }
-        n++;
-        continue;
-      }
-      fast = false;
-      if (n > 0) {
-        if (n < cap)
-          buf = Rf_xlengthgets(buf, n);
-        buf = Rf_coerceVector(buf, VECSXP);
-        cap = n;
-      }
-    }
-
     // get sexp (PyObjectRef or converted r obj)
-    RObject value(py_to_r(item, convert));
+    RObject value = py_to_r(item, convert);
     if (!is_identity)
       value = f(value);
 
@@ -5566,24 +5533,61 @@ SEXP py_iterate(PyObjectRef x, Function f, bool simplify = true) {
         (TYPEOF(value) != outType || Rf_isObject(value) || Rf_xlength(value) != 1))
       outType = VECSXP;
 
-    grow(VECSXP);
-    SET_VECTOR_ELT(buf, n++, value);
+    if (list_size == Rf_xlength(list))
+      list = Rf_xlengthgets(list, 2 * list_size);
+    SET_VECTOR_ELT(list, list_size++, value);
   }
 
-  if (n == 0) {
-    out = PROTECT(Rf_allocVector(VECSXP, 0));
-  } else if (fast || outType == VECSXP) {
-    out = PROTECT(n < cap ? Rf_xlengthgets(buf, n) : SEXP(buf));
-  } else {
-    out = PROTECT(Rf_allocVector(outType, n));
-    switch (outType) {
-    case LGLSXP:  for (R_xlen_t i = 0; i < n; i++) LOGICAL(out)[i] = LOGICAL_ELT(VECTOR_ELT(buf, i), 0); break;
-    case INTSXP:  for (R_xlen_t i = 0; i < n; i++) INTEGER(out)[i] = INTEGER_ELT(VECTOR_ELT(buf, i), 0); break;
-    case REALSXP: for (R_xlen_t i = 0; i < n; i++) REAL(out)[i] = REAL_ELT(VECTOR_ELT(buf, i), 0); break;
-    case CPLXSXP: for (R_xlen_t i = 0; i < n; i++) COMPLEX(out)[i] = COMPLEX_ELT(VECTOR_ELT(buf, i), 0); break;
-    case STRSXP:  for (R_xlen_t i = 0; i < n; i++) SET_STRING_ELT(out, i, STRING_ELT(VECTOR_ELT(buf, i), 0)); break;
-    default: Rcpp::stop("Internal error: unexpected type encountered in py_iterate");
-    }
+  if (list_size == 0)
+    outType = VECSXP;
+  // allocate an R object of type outType
+  // copy over the list elements
+  out = PROTECT(Rf_allocVector(outType, list_size));
+  switch (outType)
+  {
+  case LGLSXP: {
+      int *pout = LOGICAL(out);
+      for (R_xlen_t i = 0; i < list_size; i++)
+          pout[i] = LOGICAL_ELT(VECTOR_ELT(list, i), 0);
+      break;
+  }
+
+  case INTSXP: {
+      int *pout = INTEGER(out);
+      for (R_xlen_t i = 0; i < list_size; i++)
+          pout[i] = INTEGER_ELT(VECTOR_ELT(list, i), 0);
+      break;
+  }
+
+  case REALSXP: {
+      double *pout = REAL(out);
+      for (R_xlen_t i = 0; i < list_size; i++)
+          pout[i] = REAL_ELT(VECTOR_ELT(list, i), 0);
+      break;
+  }
+
+  case CPLXSXP: {
+      Rcomplex *pout = COMPLEX(out);
+      for (R_xlen_t i = 0; i < list_size; i++)
+          pout[i] = COMPLEX_ELT(VECTOR_ELT(list, i), 0);
+      break;
+  }
+
+  case STRSXP: {
+      for (R_xlen_t i = 0; i < list_size; i++)
+          SET_STRING_ELT(out, i, STRING_ELT(VECTOR_ELT(list, i), 0));
+      break;
+  }
+
+  case VECSXP: {
+      for (R_xlen_t i = 0; i < list_size; i++)
+          SET_VECTOR_ELT(out, i, VECTOR_ELT(list, i));
+      break;
+  }
+
+  default:
+      // should never happen
+      Rcpp::stop("Internal error: unexpected type encountered in py_iterate");
   }
   }
   UNPROTECT(1);

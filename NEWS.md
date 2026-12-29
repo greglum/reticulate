@@ -81,9 +81,8 @@
   short calls and lets Python release large results without waiting for R's
   garbage collector.
 
-- `iterate()` is much faster with its default `base::identity` function. It
-  skips calling R for each item and writes scalar Python values directly into
-  a growing R vector, reducing time and memory use (@greglum).
+- `iterate()` is now much faster, especially without a custom function
+  (@greglum).
 
 - Calling a Python function or reading a Python property from R now preserves
   the random seed restored by `withr::with_seed()` in an R callback.
