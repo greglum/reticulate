@@ -123,20 +123,19 @@ test_that("StringDtype arrays convert correctly", {
 
 test_that("StringDType missing values convert to NA", {
   skip_if_no_numpy()
-  skip_if(package_version(import("numpy")$`__version__`) < "2.0")
+  np <- import("numpy", convert = FALSE)
+  skip_if(!py_has_attr(np, "dtypes") || !py_has_attr(np$dtypes, "StringDType"))
 
   arrays <- py_run_string("
 import numpy as np
-arrays = [np.array(['a', 'nan', na, 'b'], dtype=np.dtypes.StringDType(na_object=na))
-          for na in [np.nan, None, object()]]
-", local = TRUE)$arrays
-  for (x in arrays)
-    expect_identical(x, array(c("a", "nan", NA, "b")))
-
-  # NumPy treats a missing value as ordinary text when it is a string.
-  x <- py_run_string("
-import numpy as np
-x = np.array([['a', 'NA'], ['b', 'c']], dtype=np.dtypes.StringDType(na_object='NA'))
-", local = TRUE)$x
-  expect_identical(x, matrix(c("a", "b", "NA", "c"), 2L))
+def make(na):
+    return np.array([['a', 'NA'], [na, 'b']], dtype=np.dtypes.StringDType(na_object=na))
+missing = [make(na) for na in [np.nan, None, object()]]
+# NumPy treats a missing value as ordinary text when it is a string.
+text = [make(na) for na in ['NA', np.str_('NA')]]
+")
+  for (x in arrays$missing)
+    expect_identical(x, matrix(c("a", NA, "NA", "b"), 2L))
+  for (x in arrays$text)
+    expect_identical(x, matrix(c("a", "NA", "NA", "b"), 2L))
 })

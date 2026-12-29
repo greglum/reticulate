@@ -1493,7 +1493,7 @@ PyObject* pandas_arrays () {
 }
 
 bool is_pandas_na_like(PyObject* x, PyObject* na) {
-  if (PyUnicode_CheckExact(x))
+  if (PyUnicode_Check(x))
     return false;
   if (x == na || x == Py_None)
     return true;
