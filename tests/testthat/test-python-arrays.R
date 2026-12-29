@@ -123,7 +123,7 @@ test_that("StringDtype arrays convert correctly", {
 
 test_that("StringDType missing values convert to NA", {
   skip_if_no_numpy()
-  skip_if(numpy_version(import("numpy")$`__version__`) < "2.0")
+  skip_if(package_version(import("numpy")$`__version__`) < "2.0")
 
   arrays <- py_run_string("
 import numpy as np
