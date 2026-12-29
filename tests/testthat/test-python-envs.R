@@ -339,5 +339,5 @@ test_that("use_condaenv() accepts a path to an environment named python*", {
   testthat::local_mocked_bindings(use_python = function(python, ...) used <<- python)
 
   expect_no_warning(use_condaenv(env, required = TRUE))
-  expect_identical(used, python)
+  expect_identical(used, normalizePath(python, winslash = "/"))
 })
