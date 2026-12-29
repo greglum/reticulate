@@ -1,5 +1,8 @@
 # reticulate (development version)
 
+- Converting a pandas DataFrame with an integer index now keeps the labels
+  as integer row names. Previously, label 100000 became "1e+05" (@greglum).
+
 - Restoring an error with `py_last_error(last_err)` no longer breaks the
   report of the next Python error (@greglum, #1986).
 
