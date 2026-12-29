@@ -328,3 +328,44 @@ test_that("conda_run2 stops on activation failure and python_munge_path falls ba
     expect_false("WARNING: activation failed" %in% parts)
   }
 })
+
+test_that("use_condaenv() handles conda env directories named python*", {
+  skip_on_os("windows")
+  skip_if_no_python()
+
+  real_py <- py_exe()
+  root <- withr::local_tempdir("fake-conda-")
+  conda_bin <- file.path(root, "bin", "conda")
+  dir.create(dirname(conda_bin))
+  writeLines(c("#!/bin/sh", "exit 0"), conda_bin)
+  writeLines(c("#!/bin/sh",
+    'conda() { if [ "$1" = "activate" ]; then PATH="$2/bin:$PATH"; export PATH; fi; }'
+  ), file.path(root, "bin", "activate"))
+  Sys.chmod(c(conda_bin, file.path(root, "bin", "activate")), "0755")
+
+  for (name in c("python311", "python-ml")) {
+    env_dir <- file.path(root, "envs", name)
+    py <- file.path(env_dir, "bin", "python")
+    dir.create(dirname(py), recursive = TRUE)
+    dir.create(file.path(env_dir, "conda-meta"))
+    writeLines(c("#!/bin/sh", sprintf('exec %s "$@"', shQuote(real_py))), py)
+    Sys.chmod(py, "0755")
+    writeLines(sprintf("# cmd: %s create -n %s", conda_bin, name),
+               file.path(env_dir, "conda-meta", "history"))
+
+    for (target in c(env_dir, paste0(env_dir, "/"), py)) {
+      withr::local_envvar(RETICULATE_PYTHON = NA, TEST_TARGET = target, TEST_CONDA = conda_bin)
+      found <- in_fresh_r({
+        testthat::expect_no_warning(
+          reticulate::use_condaenv(
+            Sys.getenv("TEST_TARGET"),
+            conda = Sys.getenv("TEST_CONDA"),
+            required = TRUE
+          )
+        )
+        reticulate::py_discover_config()$python
+      })
+      expect_identical(normalizePath(found), normalizePath(py))
+    }
+  }
+})
