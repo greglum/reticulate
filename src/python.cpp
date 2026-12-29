@@ -5,6 +5,7 @@
 #define RCPP_NO_SUGAR
 
 #include <Rcpp.h>
+#include <Rcpp/unwindProtect.h>
 using namespace Rcpp;
 
 #include "r_api.h"
@@ -5496,7 +5497,7 @@ SEXP py_iterate(PyObjectRef x, Function f, bool simplify = true) {
   while (true) {
 
     // calling an R function checks for interrupts and time limits
-    if (is_identity && list_size % 1024 == 0)
+    if (is_identity && list_size % 32 == 0)
       Rcpp::unwindProtect([] { R_CheckUserInterrupt(); return R_NilValue; });
 
     // check next item
