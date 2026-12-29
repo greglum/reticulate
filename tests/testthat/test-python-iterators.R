@@ -173,3 +173,32 @@ test_that("iterator simplification checks the first result", {
   expect_identical(iterate(py_eval("iter([1, 2])"), simplify = FALSE),
                    list(1L, 2L))
 })
+
+test_that("iterate() streams scalar iterators directly into an R vector", {
+  skip_if_no_python()
+  r <- py_eval("range(20000)")
+  invisible(iterate(r))
+  before <- gc(reset = TRUE)[1L, 1L]
+  res <- iterate(r)
+  peak <- gc()[1L, 5L] - before
+  expect_identical(res, 0L:19999L)
+  expect_lt(peak, 5000)
+})
+
+test_that("iterate() preserves edge-case semantics on the fast path", {
+  skip_if_no_python()
+  expect_identical(iterate(py_eval("range(64)")), 0L:63L)
+  expect_identical(iterate(py_eval("iter([1, 2**31])")), list(1L, 2^31))
+  expect_identical(iterate(py_eval("iter([2**31, 2**32])")), c(2^31, 2^32))
+  expect_identical(iterate(py_eval("iter([2**31, 1.5])")), c(2^31, 1.5))
+  expect_identical(iterate(py_eval("iter([-2**31, 1])")), c(NA_integer_, 1L))
+  expect_identical(iterate(py_eval("iter([1, True])")), list(1L, TRUE))
+  expect_identical(iterate(py_eval("iter([1, 2])"), function(x) if (x == 1L) c(a = 1L) else "b"),
+                   list(c(a = 1L), "b"))
+  expect_error(iterate(py_eval("(1 // (2 - i) for i in range(5))")), "ZeroDivisionError")
+  cls_obj <- py_eval("type('IterBox', (), {'__init__': lambda s, v: setattr(s, 'v', v)})")
+  cls <- class(py_call(cls_obj, 1L))[[1L]]
+  registerS3method("py_to_r", cls, function(x) as.integer(x$v), asNamespace("reticulate"))
+  on.exit(rm(list = paste0("py_to_r.", cls), envir = environment(py_to_r)$.__S3MethodsTable__.))
+  expect_identical(iterate(py_eval("lambda c: (c(i) for i in range(3))")(cls_obj)), 0L:2L)
+})
