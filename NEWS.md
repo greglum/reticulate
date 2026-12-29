@@ -155,6 +155,10 @@
 - `py_to_r()` now reports an error when converting NumPy strings with embedded
   NULs to R character arrays. Previously, it truncated them at the first NUL.
 
+- `py_to_r()` now converts missing values in NumPy 2 `StringDType(na_object = ...)`
+  arrays to `NA_character_` instead of text such as `"nan"` or `"None"`
+  (@greglum).
+
 - `py_to_r()` avoids an intermediate copy when converting Python strings,
   lists of strings, dictionary keys, and NumPy string arrays to R.
   `py_list_attributes()` now fills the R character vector directly.

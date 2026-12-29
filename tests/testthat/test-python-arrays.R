@@ -120,3 +120,34 @@ test_that("StringDtype arrays convert correctly", {
 
   expect_identical(py_to_r(x), array(data))
 })
+
+test_that("StringDType missing values convert to NA", {
+  skip_if_no_numpy()
+  np <- import("numpy", convert = FALSE)
+  StringDType <- tryCatch(np$dtypes$StringDType, error = function(e) NULL)
+  if (is.null(StringDType))
+    skip("No NumPy StringDType (numpy<2.0)")
+
+  res <- py_run_string("
+import numpy as np
+S = np.dtypes.StringDType
+sentinel = object()
+v_nan  = np.array(['a', 'nan', np.nan, 'b'], dtype=S(na_object=np.nan))
+v_fnan = np.array(['a', float('nan'), 'b'], dtype=S(na_object=float('nan')))
+v_none = np.array(['a', 'None', None, 'b'], dtype=S(na_object=None))
+v_obj  = np.array(['a', sentinel, 'b'], dtype=S(na_object=sentinel))
+v_str  = np.array(['a', 'NA', 'b'], dtype=S(na_object='NA'))
+m_c    = np.array([['a', np.nan], ['b', 'c']], dtype=S(na_object=np.nan), order='C')
+v_0d   = np.array(np.nan, dtype=S(na_object=np.nan))
+v_0    = np.array([], dtype=S(na_object=np.nan))
+", local = TRUE)
+
+  expect_identical(res$v_nan, array(c("a", "nan", NA, "b")))
+  expect_identical(res$v_fnan, array(c("a", NA, "b")))
+  expect_identical(res$v_none, array(c("a", "None", NA, "b")))
+  expect_identical(res$v_obj, array(c("a", NA, "b")))
+  expect_identical(res$v_str, array(c("a", "NA", "b")))
+  expect_identical(res$m_c, matrix(c("a", "b", NA, "c"), nrow = 2L))
+  expect_identical(res$v_0d, array(NA_character_))
+  expect_identical(res$v_0, array(character()))
+})
