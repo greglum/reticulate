@@ -61,9 +61,9 @@
   `PATH` fails, reticulate adds the environment's Python directories to
   `PATH` instead (@greglum, #1996).
 
-- `use_condaenv()` no longer treats a conda environment directory whose name
-  starts with `"python"` (such as `~/envs/python311`) as a Python binary
-  (@greglum).
+- `use_condaenv()` now accepts a path to a conda environment whose name starts
+  with "python", such as `~/envs/python311`. Previously, it treated the path as
+  a Python binary (@greglum).
 
 - `py_to_r()` now reads Arrow-backed pandas strings directly from Arrow
   buffers, avoiding an intermediate array of Python strings. It also
