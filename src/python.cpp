@@ -1492,9 +1492,12 @@ PyObject* pandas_arrays () {
   STATIC_MODULE("pandas.arrays")
 }
 
+static inline bool is_unicode_string(PyObject* x) {
+  // Avoid a call to PyType_GetFlags() for ordinary Python strings.
+  return PyUnicode_CheckExact(x) || PyUnicode_Check(x);
+}
+
 bool is_pandas_na_like(PyObject* x, PyObject* na) {
-  if (PyUnicode_Check(x))
-    return false;
   if (x == na || x == Py_None)
     return true;
   // np.nan is not the only NaN object, for example after unpickling.
@@ -1504,7 +1507,8 @@ bool is_pandas_na_like(PyObject* x, PyObject* na) {
 }
 
 void set_string_element(SEXP rArray, int i, PyObject* pyStr, PyObject* na) {
-  SEXP value = is_pandas_na_like(pyStr, na) ? NA_STRING : as_r_char(pyStr);
+  bool missing = !is_unicode_string(pyStr) && is_pandas_na_like(pyStr, na);
+  SEXP value = missing ? NA_STRING : as_r_char(pyStr);
   SET_STRING_ELT(rArray, i, value);
 }
 
@@ -1851,7 +1855,9 @@ static SEXP numpy_objects_to_r(PyArrayObject* array, SEXP dims) {
   bool can_borrow = (PyArray_FLAGS(array) & NPY_ARRAY_FARRAY_RO) == NPY_ARRAY_FARRAY_RO;
   PyObject** items = can_borrow ? static_cast<PyObject**>(PyArray_DATA(array)) : copy();
   for (npy_intp i = 0; i < len; ++i) {
-    if (is_python_str(items[i]) || is_pandas_na_like(items[i], na))
+    // Check missing values before the more expensive NumPy scalar lookup.
+    if (is_unicode_string(items[i]) || is_pandas_na_like(items[i], na) ||
+        is_numpy_str(items[i]))
       continue;
 
     // A custom py_to_r() method can mutate the remaining elements.
@@ -2567,10 +2573,14 @@ PyObject* r_to_py_numpy(SEXP sexp, SEXP dim) {
 
 }
 
-PyObject* r_to_py_cpp(const RObject& x, bool convert);
+PyObject* r_to_py_cpp(SEXP sexp, bool convert);
 
 // returns a new reference
-PyObject* r_to_py(RObject x, bool convert) {
+PyObject* r_to_py(SEXP x, bool convert) {
+  // VECTOR_ELT() can produce a fresh value. Protect it across callbacks
+  // without allocating an RObject preservation cell for every element.
+  Shield<SEXP> shield(x);
+
   // if the object bit is not set, we can skip R dispatch
   if (Rf_isObject(x) == 0)
     return r_to_py_cpp(x, convert);
@@ -2671,12 +2681,13 @@ static PyObject* r_atomic_vector_to_py(SEXP sexp) {
   return PyByteArray_FromStringAndSize(data, n);
 }
 
+// The caller protects sexp during conversion. Capsules preserve R objects
+// that Python retains, including functions and shared NumPy buffers.
 // Return a new reference. The convert flag applies to R functions wrapped in Python.
-PyObject* r_to_py_cpp(const RObject& x, bool convert) {
+PyObject* r_to_py_cpp(SEXP sexp, bool convert) {
   GILScope _gil;
-  SEXP sexp = x.get__();
 
-  if (x.isNULL()) {
+  if (sexp == R_NilValue) {
     Py_IncRef(Py_None);
     return Py_None;
   }
@@ -2702,12 +2713,13 @@ PyObject* r_to_py_cpp(const RObject& x, bool convert) {
     R_xlen_t len = XLENGTH(sexp);
 
     // create a dict for names
-    if (x.hasAttribute("names")) {
+    Shield<SEXP> names(Rf_getAttrib(sexp, R_NamesSymbol));
+    if (names != R_NilValue) {
       PyObjectPtr dict(PyDict_New());
-      CharacterVector names = x.attr("names");
-      SEXP namesSEXP = names;
       for (R_xlen_t i = 0; i<len; i++) {
-        const char* name = as_python_dict_key(STRING_ELT(namesSEXP, i));
+        // The translated name may borrow a string from a deferred vector.
+        Shield<SEXP> key(STRING_ELT(names, i));
+        const char* name = as_python_dict_key(key);
         PyObjectPtr item(r_to_py(VECTOR_ELT(sexp, i), convert));
         if (PyDict_SetItemString(dict, name, item))
           throw PythonException(py_fetch_error());
@@ -2734,11 +2746,12 @@ PyObject* r_to_py_cpp(const RObject& x, bool convert) {
   if (type == CLOSXP) {
 
     // create an R object capsule for the R function
-    PyObjectPtr capsule(py_capsule_new(x));
+    PyObjectPtr capsule(py_capsule_new(sexp));
     PyCapsule_SetContext(capsule, (void*)convert);
 
     // check for a py_function_name attribute
-    PyObjectPtr pyFunctionName(r_to_py(x.attr("py_function_name"), convert));
+    SEXP name = Rf_getAttrib(sexp, Rf_install("py_function_name"));
+    PyObjectPtr pyFunctionName(r_to_py(name, convert));
 
     static PyObject* make_python_function = NULL;
     if (make_python_function == NULL) {
