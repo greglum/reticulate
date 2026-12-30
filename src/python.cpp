@@ -5,6 +5,7 @@
 #define RCPP_NO_SUGAR
 
 #include <Rcpp.h>
+#include <Rcpp/unwindProtect.h>
 using namespace Rcpp;
 
 #include "r_api.h"
@@ -63,6 +64,7 @@ SEXP py_call_body;
 SEXP r_func_list2;
 SEXP r_func_r_to_py;
 SEXP r_func_py_to_r;
+SEXP r_func_py_to_r_datetime;
 SEXP r_func_convert_callback_arg;
 SEXP r_func_py_to_r_wrapper;
 SEXP r_func_pandas_category_labels;
@@ -113,6 +115,8 @@ void reticulate_init(DllInfo *dll) {
   r_func_list2 = Rf_findFun(Rf_install("list2"), ns_reticulate);
   r_func_r_to_py = reticulate_get_ns_var("r_to_py");
   r_func_py_to_r = reticulate_get_ns_var("py_to_r");
+  r_func_py_to_r_datetime = reticulate_get_ns_var("py_to_r.datetime.datetime");
+  R_PreserveObject(r_func_py_to_r_datetime);
   r_func_convert_callback_arg = reticulate_get_ns_var("convert_callback_arg");
   r_func_py_to_r_wrapper = reticulate_get_ns_var("py_to_r_wrapper");
   r_func_pandas_category_labels = reticulate_get_ns_var("pandas_category_labels");
@@ -1789,18 +1793,83 @@ struct TemporalScalars {
   }
 };
 
-// PyDate_CheckExact uses DateType, the first field of PyDateTime_CAPI in
-// datetime.h. The Python name datetime.date can be rebound to a subclass.
-static PyTypeObject* datetime_date_type() {
+// PyDate_CheckExact and PyDateTime_CheckExact use DateType and DateTimeType,
+// the first two fields of PyDateTime_CAPI in datetime.h. The Python names
+// datetime.date and datetime.datetime can be rebound to subclasses.
+static PyTypeObject* datetime_capi_type(size_t index) {
   static PyObject* datetime = as_python_str("datetime");
   static PyObject* capi = as_python_str("datetime_CAPI");
   PyObjectPtr capsule(get_loaded_module_attr(datetime, capi));
   const char* name = "datetime.datetime_CAPI";
   if (!PyCapsule_IsValid(capsule, name))
     return NULL;
-  PyTypeObject* type;
-  memcpy(&type, PyCapsule_GetPointer(capsule, name), sizeof(type));
-  return type;
+  PyTypeObject* types[2];
+  memcpy(types, PyCapsule_GetPointer(capsule, name), sizeof(types));
+  return types[index];
+}
+
+// Check that an exact datetime.datetime has tzinfo == None.
+static bool is_naive_datetime(PyObject* dt) {
+  PyObjectPtr tzinfo(get_attr(dt, "tzinfo"));
+  return tzinfo.get() == Py_None;
+}
+
+static bool is_default_py_to_r_datetime() {
+  static SEXP sym_method = Rf_install("py_to_r.datetime.datetime");
+  static SEXP sym_s3_table = Rf_install(".__S3MethodsTable__.");
+  static SEXP sym_globals = Rf_install(".globals");
+  static SEXP sym_class_filters = Rf_install("class_filters");
+  static SEXP sym_wrap_bfm = Rf_install("py_to_r_wrapper.python.builtin.builtin_function_or_method");
+  static SEXP sym_wrap_obj = Rf_install("py_to_r_wrapper.python.builtin.object");
+  static SEXP sym_dollar_dt = Rf_install("$.datetime.datetime");
+  static SEXP sym_dollar_date = Rf_install("$.datetime.date");
+  static SEXP sym_dollar_obj = Rf_install("$.python.builtin.object");
+
+  if (reticulate_get_var_or_null(ns_reticulate, sym_method) != r_func_py_to_r_datetime)
+    return false;
+
+  // Registered class filters may remap subsequent datetimes differently.
+  SEXP globals = reticulate_get_var_or_null(ns_reticulate, sym_globals);
+  if (globals != NULL && TYPEOF(globals) == ENVSXP) {
+    SEXP filters = reticulate_get_var_or_null(globals, sym_class_filters);
+    if (filters != NULL && Rf_length(filters) > 0)
+      return false;
+  }
+
+  SEXP default_dollar_obj = reticulate_get_var_or_null(ns_reticulate, sym_dollar_obj);
+  SEXP s3_table = reticulate_get_var_or_null(ns_reticulate, sym_s3_table);
+  if (s3_table != NULL && TYPEOF(s3_table) == ENVSXP) {
+    SEXP method = reticulate_get_var_or_null(s3_table, sym_method);
+    if (method != NULL && method != r_func_py_to_r_datetime)
+      return false;
+    if (reticulate_get_var_or_null(s3_table, sym_wrap_bfm) != NULL ||
+        reticulate_get_var_or_null(s3_table, sym_wrap_obj) != NULL ||
+        reticulate_get_var_or_null(s3_table, sym_dollar_dt) != NULL ||
+        reticulate_get_var_or_null(s3_table, sym_dollar_date) != NULL)
+      return false;
+    SEXP tbl_dollar_obj = reticulate_get_var_or_null(s3_table, sym_dollar_obj);
+    if (tbl_dollar_obj != NULL && tbl_dollar_obj != default_dollar_obj)
+      return false;
+  }
+
+  SEXP base_s3_table = reticulate_get_var_or_null(R_BaseNamespace, sym_s3_table);
+  if (base_s3_table != NULL && TYPEOF(base_s3_table) == ENVSXP) {
+    if (reticulate_get_var_or_null(base_s3_table, sym_dollar_dt) != NULL ||
+        reticulate_get_var_or_null(base_s3_table, sym_dollar_date) != NULL)
+      return false;
+    SEXP base_dollar_obj = reticulate_get_var_or_null(base_s3_table, sym_dollar_obj);
+    if (base_dollar_obj != NULL && base_dollar_obj != default_dollar_obj)
+      return false;
+  }
+
+  if (reticulate_get_var_or_null(R_GlobalEnv, sym_wrap_bfm) != NULL ||
+      reticulate_get_var_or_null(R_GlobalEnv, sym_wrap_obj) != NULL ||
+      reticulate_get_var_or_null(R_GlobalEnv, sym_dollar_dt) != NULL ||
+      reticulate_get_var_or_null(R_GlobalEnv, sym_dollar_date) != NULL ||
+      reticulate_get_var_or_null(R_GlobalEnv, sym_dollar_obj) != NULL)
+    return false;
+
+  return true;
 }
 
 // Convert a datetime.date like py_to_r.datetime.date(), without calling R.
@@ -1815,6 +1884,22 @@ static SEXP py_date_to_r(PyObject* date) {
   return days;
 }
 
+// Convert a naive exact datetime.datetime like py_to_r.datetime.datetime(),
+// without calling R.
+static SEXP py_naive_datetime_to_r(PyObject* dt, PyObject* timestamp_fn,
+                                   SEXP posixct_class, double* out_seconds) {
+  PyObjectPtr ts(PyObject_CallFunctionObjArgs(timestamp_fn, dt, NULL));
+  if (ts.is_null())
+    throw PythonException(py_fetch_error());
+  double seconds = PyFloat_AsDouble(ts);
+  if (seconds == -1.0 && PyErr_Occurred())
+    throw PythonException(py_fetch_error());
+  *out_seconds = seconds;
+  Shield<SEXP> value(Rf_ScalarReal(seconds));
+  Rf_setAttrib(value, R_ClassSymbol, posixct_class);
+  return value;
+}
+
 template <typename GetItem>
 SEXP py_to_r_objects(R_xlen_t len, GetItem get, SEXP dims = R_NilValue) {
   List values(len);
@@ -1824,6 +1909,13 @@ SEXP py_to_r_objects(R_xlen_t len, GetItem get, SEXP dims = R_NilValue) {
   TemporalScalars scalars;
   bool simplify = true;
   PyTypeObject* date_type = NULL;
+  PyTypeObject* datetime_type = NULL;
+  PyTypeObject* capi_datetime_type = NULL;
+  bool checked_capi_datetime = false;
+  bool can_use_datetime = true;
+  R_xlen_t datetime_converted = 0;
+  PyObjectPtr datetime_timestamp;
+  RObject posixct_class;
   for (R_xlen_t i = 0; i < len; ++i) {
     PyObject* item = get(i); // borrowed
     if (item == NULL)
@@ -1840,9 +1932,27 @@ SEXP py_to_r_objects(R_xlen_t len, GetItem get, SEXP dims = R_NilValue) {
       continue;
     }
 
+    // Same shortcut for exact naive datetime.datetime values; zoned
+    // datetimes and subclasses continue through py_to_r_dispatch().
+    if (Py_TYPE(item) == datetime_type && is_naive_datetime(item)) {
+      if ((++datetime_converted & 63) == 0)
+        Rcpp::unwindProtect([] { R_CheckUserInterrupt(); return R_NilValue; });
+      double seconds;
+      Shield<SEXP> value(py_naive_datetime_to_r(item, datetime_timestamp,
+                                                posixct_class, &seconds));
+      SET_VECTOR_ELT(values, i, value);
+      if (simplify && ISNAN(seconds))
+        simplify = false;
+      continue;
+    }
+
     SEXP input = py_to_r_cpp(item, true);
     if (!Rf_isObject(input)) {
       SET_VECTOR_ELT(values, i, input);
+      // Recursive conversion (e.g. a nested list) can run R code and register
+      // S3 methods mid-list; None never runs R code.
+      if (item != Py_None)
+        datetime_type = NULL;
       // Only None and scalar NaN qualify here. A nested list can also
       // convert to a single NaN, but must keep its own level.
       if (simplify)
@@ -1857,15 +1967,43 @@ SEXP py_to_r_objects(R_xlen_t len, GetItem get, SEXP dims = R_NilValue) {
     Shield<SEXP> shield(input);
     SEXP value = py_to_r_dispatch(input);
     SET_VECTOR_ELT(values, i, value);
+    // Arbitrary R code in py_to_r_dispatch() can register S3 methods or class
+    // filters mid-list, so re-validate before reusing the datetime shortcut.
+    datetime_type = NULL;
     if (simplify)
       simplify = scalars.accepts(item, input, value);
-    // Class filters can rename a date, and other types can share its name.
-    // Require both the usual R class and the exact Python type.
-    if (date_type == NULL && is_py_object(input) &&
-        std::strcmp(CHAR(STRING_ELT(Rf_getAttrib(input, R_ClassSymbol), 0)),
-                    "datetime.date") == 0 &&
-        Py_TYPE(item) == datetime_date_type())
-      date_type = Py_TYPE(item);
+    // Class filters can rename a date or datetime, and other types can share
+    // its name. Require both the usual R class and the exact Python type.
+    if (i + 1 < len &&
+        (date_type == NULL || (datetime_type == NULL && can_use_datetime)) &&
+        is_py_object(input)) {
+      SEXP cls = Rf_getAttrib(input, R_ClassSymbol);
+      if (TYPEOF(cls) == STRSXP && Rf_xlength(cls) > 0) {
+        const char* first_cls = CHAR(STRING_ELT(cls, 0));
+        if (date_type == NULL && std::strcmp(first_cls, "datetime.date") == 0 &&
+            Py_TYPE(item) == datetime_capi_type(0)) {
+          date_type = Py_TYPE(item);
+        } else if (datetime_type == NULL && can_use_datetime &&
+                   std::strcmp(first_cls, "datetime.datetime") == 0) {
+          if (!checked_capi_datetime) {
+            capi_datetime_type = datetime_capi_type(1);
+            checked_capi_datetime = true;
+          }
+          if (Py_TYPE(item) == capi_datetime_type && is_naive_datetime(item)) {
+            if (is_default_py_to_r_datetime()) {
+              if (datetime_timestamp.is_null()) {
+                datetime_timestamp.assign(
+                  get_attr((PyObject*) capi_datetime_type, "timestamp"));
+                posixct_class = CharacterVector::create("POSIXct", "POSIXt");
+              }
+              datetime_type = capi_datetime_type;
+            } else {
+              can_use_datetime = false;
+            }
+          }
+        }
+      }
+    }
   }
   if (!simplify || scalars.klass == R_NilValue)
     return values;

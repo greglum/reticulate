@@ -348,3 +348,147 @@ test_that("lists of Python dates convert like single dates", {
   df <- pd$DataFrame(list(d = list(py_dates[[4]], NULL, NaN, pd$NaT, py_dates[[5]])))
   expect_identical(py_to_r(df)$d, dates[c(4, NA, NA, NA, 5)])
 })
+
+test_that("lists of naive Python datetimes convert like single datetimes", {
+  skip_if_no_python()
+
+  dt <- import("datetime", convert = FALSE)
+  time <- import("time", convert = FALSE)
+  if (py_has_attr(time, "tzset"))
+    withr::defer(time$tzset())
+  withr::local_envvar(TZ = "America/New_York")
+  if (py_has_attr(time, "tzset"))
+    time$tzset()
+
+  stamps <- list(
+    dt$datetime(2000L, 2L, 29L, 0L, 0L, 0L),
+    dt$datetime(2024L, 1L, 15L, 12L, 30L, 45L, 123456L),
+    dt$datetime(2024L, 7L, 15L, 12L, 30L, 45L, 654321L),
+    dt$datetime(2024L, 11L, 3L, 1L, 30L, fold = 0L),
+    dt$datetime(2024L, 11L, 3L, 1L, 30L, fold = 1L)
+  )
+  expected <- do.call(c, lapply(stamps, py_to_r))
+  expect_identical(py_to_r(r_to_py(list())), list())
+  expect_identical(py_to_r(r_to_py(stamps[2L])), expected[2L])
+  expect_identical(py_to_r(r_to_py(stamps)), expected)
+  expect_identical(py_to_r(r_to_py(c(stamps[1:2], "x"))),
+                   list(expected[1L], expected[2L], "x"))
+
+  # Zoned datetimes fall back cleanly, both alone and mixed with naive ones.
+  utc <- dt$datetime(2024L, 1L, 15L, 12L, 30L, tzinfo = dt$timezone$utc)
+  expect_identical(py_to_r(r_to_py(list(stamps[[2L]], utc))),
+                   list(expected[2L], py_to_r(utc)))
+  expect_identical(py_to_r(r_to_py(list(utc, utc))), rep(py_to_r(utc), 2L))
+
+  # Subclasses and fake same-name classes keep their own methods.
+  sub_dt <- py_eval("type('LocalDateTime', (__import__('datetime').datetime,), {})",
+                    convert = FALSE)(2024L, 3L, 15L, 8L, 0L)
+  mixed <- r_to_py(list(stamps[[2L]], sub_dt, stamps[[3L]]))
+  expect_identical(py_to_r(mixed), c(expected[2L], py_to_r(sub_dt), expected[3L]))
+  method <- paste0("py_to_r.", class(sub_dt)[[1L]])
+  registerS3method("py_to_r", class(sub_dt)[[1L]], function(x) "custom",
+                   asNamespace("reticulate"))
+  on.exit(rm(list = method, envir = environment(py_to_r)$.__S3MethodsTable__.), add = TRUE)
+  expect_identical(py_to_r(mixed), list(expected[2L], "custom", expected[3L]))
+
+  same_name <- py_eval("[type('datetime.datetime', (), {'__module__': '',
+    'tzinfo': None, 'timestamp': lambda self: 1000.0})()] * 2", convert = FALSE)
+  expect_identical(py_to_r(same_name), list(.POSIXct(1000), .POSIXct(1000)))
+
+  # Custom py_to_r.datetime.datetime, py_to_r_wrapper, and class filters stay active.
+  expect_identical(
+    testthat::with_mocked_bindings(
+      `py_to_r.datetime.datetime` = function(x) "mocked",
+      .package = "reticulate",
+      py_to_r(r_to_py(stamps[1:2]))
+    ),
+    list("mocked", "mocked")
+  )
+  registerS3method(
+    "py_to_r_wrapper",
+    "python.builtin.builtin_function_or_method",
+    function(x) function(...) 1000,
+    asNamespace("reticulate")
+  )
+  on.exit({
+    tbl <- environment(py_to_r)$.__S3MethodsTable__.
+    if (exists("py_to_r_wrapper.python.builtin.builtin_function_or_method", envir = tbl, inherits = FALSE))
+      rm(list = "py_to_r_wrapper.python.builtin.builtin_function_or_method", envir = tbl)
+  }, add = TRUE)
+  expect_identical(py_to_r(r_to_py(list(stamps[[2L]], stamps[[2L]]))),
+                   .POSIXct(c(1000, 1000)))
+  rm(list = "py_to_r_wrapper.python.builtin.builtin_function_or_method",
+     envir = environment(py_to_r)$.__S3MethodsTable__.)
+
+  registerS3method(
+    "$",
+    "datetime.datetime",
+    function(x, name) if (identical(name, "timestamp")) function() 1000 else NextMethod(),
+    baseenv()
+  )
+  on.exit({
+    btbl <- get(".__S3MethodsTable__.", envir = baseenv())
+    if (exists("$.datetime.datetime", envir = btbl, inherits = FALSE))
+      rm(list = "$.datetime.datetime", envir = btbl)
+  }, add = TRUE)
+  expect_identical(py_to_r(r_to_py(list(stamps[[2L]], stamps[[2L]]))),
+                   .POSIXct(c(1000, 1000)))
+  rm(list = "$.datetime.datetime", envir = get(".__S3MethodsTable__.", envir = baseenv()))
+
+  # Mid-list custom py_to_r() registering $.datetime.datetime invalidates the shortcut.
+  marker <- py_eval("type('_RetDtMarker', (), {})()", convert = FALSE)
+  marker_method <- paste0("py_to_r.", class(marker)[[1L]])
+  registerS3method("py_to_r", class(marker)[[1L]], function(x) {
+    registerS3method(
+      "$",
+      "datetime.datetime",
+      function(x, name) if (identical(name, "timestamp")) function() 1000 else NextMethod(),
+      baseenv()
+    )
+    "marked"
+  }, asNamespace("reticulate"))
+  on.exit({
+    tbl <- environment(py_to_r)$.__S3MethodsTable__.
+    if (exists(marker_method, envir = tbl, inherits = FALSE))
+      rm(list = marker_method, envir = tbl)
+  }, add = TRUE)
+  expect_identical(
+    py_to_r(r_to_py(list(stamps[[2L]], marker, stamps[[2L]]))),
+    list(expected[2L], "marked", .POSIXct(1000))
+  )
+  rm(list = "$.datetime.datetime", envir = get(".__S3MethodsTable__.", envir = baseenv()))
+  expect_identical(
+    py_to_r(r_to_py(list(stamps[[2L]], list(marker), stamps[[2L]]))),
+    list(expected[2L], list("marked"), .POSIXct(1000))
+  )
+  rm(list = "$.datetime.datetime", envir = get(".__S3MethodsTable__.", envir = baseenv()))
+  rm(list = marker_method, envir = environment(py_to_r)$.__S3MethodsTable__.)
+
+  globals <- reticulate:::.globals
+  old_filters <- globals$class_filters
+  on.exit(globals$class_filters <- old_filters, add = TRUE)
+  filter_calls <- 0L
+  register_class_filter(function(classes) {
+    filter_calls <<- filter_calls + 1L
+    classes
+  })
+  expect_identical(py_to_r(r_to_py(list(stamps[[2L]], stamps[[2L]]))),
+                   expected[c(2L, 2L)])
+  expect_gte(filter_calls, 2L)
+  globals$class_filters <- old_filters
+
+  # Alternating None and datetime still honors setTimeLimit().
+  alt <- py_eval("[None, __import__('datetime').datetime(2024, 1, 15, 12, 30)] * 500000",
+                 convert = FALSE)
+  setTimeLimit(elapsed = 0.04, transient = TRUE)
+  on.exit(setTimeLimit(elapsed = Inf), add = TRUE)
+  expect_error(py_to_r(alt), "reached elapsed time limit")
+  setTimeLimit(elapsed = Inf)
+
+  skip_if_no_pandas()
+  pd <- import("pandas", convert = FALSE)
+  df <- pd$DataFrame(list(
+    t = pd$Series(list(NULL, stamps[[2L]], NaN, pd$NaT, stamps[[3L]]), dtype = "object")
+  ))
+  expect_identical(py_to_r(df)$t, expected[c(NA, 2L, NA, NA, 3L)])
+})
