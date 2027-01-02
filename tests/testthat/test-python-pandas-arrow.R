@@ -108,3 +108,49 @@ df = pd.DataFrame({
     labels
   )
 })
+
+test_that("unconverted pandas Series preserve the original Series and custom methods", {
+  skip_if_no_pandas()
+  pd <- import("pandas", convert = FALSE)
+  sparse <- pd$Series(c(1L, 0L), dtype = pd$SparseDtype("int64", 0L), index = c("a", "b"))
+  res_false <- py_to_r(sparse)
+  expect_identical(py_id(res_false), py_id(sparse))
+  expect_false(reticulate:::py_get_convert(sparse))
+  expect_true(reticulate:::py_get_convert(res_false))
+  expect_identical(res_false$index$tolist(), c("a", "b"))
+
+  sparse_true <- reticulate:::py_new_ref(sparse, TRUE)
+  expect_identical(py_to_r(sparse_true), sparse_true)
+  expect_true(reticulate:::py_get_convert(sparse_true))
+
+  cls <- class(sparse$values)[[1L]]
+  on.exit(rm(list = paste0("py_to_r.", cls), envir = environment(py_to_r)$.__S3MethodsTable__.))
+  registerS3method("py_to_r", cls, function(x) as.integer(py_to_r(x$to_dense())), asNamespace("reticulate"))
+  expect_identical(py_to_r(sparse), c(a = 1L, b = 0L))
+  registerS3method("py_to_r", cls, function(x) x, asNamespace("reticulate"))
+  res_py <- py_to_r(sparse)
+  expect_identical(py_id(res_py), py_id(sparse))
+  expect_true(reticulate:::py_get_convert(res_py))
+})
+
+test_that("unsupported Arrow-backed pandas Series preserve the original Series", {
+  skip_if_no_arrow_dtype()
+  pd <- import("pandas", convert = FALSE)
+  pa <- import("pyarrow", convert = FALSE)
+  np <- import("numpy", convert = FALSE)
+  cases <- list(
+    arrow_series("[b'a', None]", "binary", index = c("a", "b")),
+    pd$Series(pd$arrays$ArrowExtensionArray(
+      pa$array(np$array(c(1, 2), dtype = "float16"), type = "float16")
+    ), index = c("a", "b"))
+  )
+  if (py_has_attr(pa, "string_view"))
+    cases <- c(cases, list(arrow_series("['a', None]", "string_view", index = c("a", "b"))))
+  for (series in cases) {
+    res <- py_to_r(series)
+    expect_identical(py_id(res), py_id(series))
+    expect_false(reticulate:::py_get_convert(series))
+    expect_true(reticulate:::py_get_convert(res))
+    expect_identical(res$index$tolist(), c("a", "b"))
+  }
+})

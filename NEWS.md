@@ -172,6 +172,10 @@
   `pd.read_parquet(dtype_backend = "pyarrow")`, to R vectors
   (@greglum, #1998).
 
+- `py_to_r()` now returns the original pandas `Series` when its values cannot
+  be converted to an R vector, such as sparse or unsupported Arrow-backed
+  series, instead of failing while setting names (@greglum).
+
 - Python `collections.defaultdict` objects now convert to named R lists.
   Use `convert = FALSE` to keep the Python object and its default factory
   (#1823).

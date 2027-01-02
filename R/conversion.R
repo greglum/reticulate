@@ -205,12 +205,16 @@ pandas_index_names <- function(index) {
 
 #' @export
 py_to_r.pandas.core.series.Series <- function(x) {
+  convert <- py_get_convert(x)
   local_conversion_scope(x, FALSE)
   values <- py_convert_pandas_series(x)
   # Dispatch here so R can attach the index to a fresh result without
   # copying it, e.g. for ArrowStringArray.
-  if (is_py_object(values))
+  if (is_py_object(values)) {
     values <- py_to_r(values)
+    if (is_py_object(values))
+      return(if (convert) x else py_to_r_cpp(x))
+  }
   names(values) <- pandas_index_names(py_to_r(x$index))
   values
 }
