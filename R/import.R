@@ -207,33 +207,29 @@ import_from_path_delayed <- function(module, path, convert, delay_load) {
     stop("delay_load should be a boolean, a single function, or a list of functions.")
   }
 
-  .before_load <- delay_load$before_load %||% function() {}
-  .on_load     <- delay_load$on_load %||% function() {}
-  .on_error    <- delay_load$on_error %||% function(error) {}
+  .before_load <- delay_load[["before_load"]] %||% function() {}
+  .on_load     <- delay_load[["on_load"]] %||% function() {}
+  .on_error    <- delay_load[["on_error"]] %||% function(error) {}
 
-  hooks <- list(
+  delay_load[["before_load"]] <- function() {
+    sys <- import("sys", convert = FALSE)
+    sys$path$insert(0L, path)
+    .before_load()
+  }
 
-    before_load = function() {
-      sys <- import("sys", convert = FALSE)
-      sys$path$insert(0L, path)
-      .before_load()
-    },
+  delay_load[["on_load"]] <- function() {
+    sys <- import("sys", convert = FALSE)
+    sys$path$remove(path)
+    .on_load()
+  }
 
-    on_load = function() {
-      sys <- import("sys", convert = FALSE)
-      sys$path$remove(path)
-      .on_load()
-    },
+  delay_load[["on_error"]] <- function(error) {
+    sys <- import("sys", convert = FALSE)
+    sys$path$remove(path)
+    .on_error(error)
+  }
 
-    on_error = function(error) {
-      sys <- import("sys", convert = FALSE)
-      sys$path$remove(path)
-      .on_error(error)
-    }
-
-  )
-
-  import(module, convert = convert, delay_load = hooks)
+  import(module, convert = convert, delay_load = delay_load)
 
 }
 

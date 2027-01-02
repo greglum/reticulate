@@ -206,6 +206,10 @@
   dictionary to an R list. This speeds up load hook checks and Python knitr
   chunks in sessions with many loaded modules (@greglum, #2014).
 
+- `import_from_path()` with a `delay_load` list now preserves `get_module`,
+  `environment`, `priority`, and other fields instead of discarding everything
+  except `before_load`, `on_load`, and `on_error` (@greglum).
+
 - Calling a Python function or reading a Python property from R now preserves
   the random seed restored by `withr::with_seed()` in an R callback.
 
