@@ -100,3 +100,45 @@ df = pickle.loads(pickle.dumps(df))
 ", local = TRUE)$df
   expect_identical(df$x, c("a", NA))
 })
+
+test_that("as.character() decodes Python bytes before handling embedded NULs", {
+  skip_if_no_python()
+
+  b_utf8 <- py_eval('b"a\\x00b"', convert = FALSE)
+  expect_error(as.character(b_utf8), "Embedded NUL")
+  expect_s3_class(b_utf8$startswith(b_utf8), "python.builtin.bool")
+  expect_identical(as.character(b_utf8, nul = "<NUL>"), "a<NUL>b")
+  expect_identical(as.character(b_utf8, nul = ""), "ab")
+  expect_identical(as.character(b_utf8, nul = NULL), c("a", "b"))
+
+  for (enc in c("utf-16", "utf-16-le")) {
+    b_utf16 <- py_eval(sprintf('"a\\x00b".encode("%s")', enc), convert = FALSE)
+    expect_error(as.character(b_utf16, encoding = enc), "Embedded NUL")
+    expect_identical(as.character(b_utf16, encoding = enc, nul = "|"), "a|b")
+    expect_identical(as.character(b_utf16, encoding = enc, nul = ""), "ab")
+    expect_identical(as.character(b_utf16, encoding = enc, nul = NULL), c("a", "b"))
+  }
+  b_plain16 <- py_eval('"ab".encode("utf-16")', convert = FALSE)
+  expect_identical(as.character(b_plain16, encoding = "utf-16", nul = NULL), "ab")
+
+  b_latin1 <- py_eval('b"caf\\xe9\\x00end"', convert = FALSE)
+  expect_error(as.character(b_latin1, encoding = "latin-1"), "Embedded NUL")
+  expect_identical(as.character(b_latin1, encoding = "latin-1", nul = "\u00e9"), "caf\u00e9\u00e9end")
+  expect_identical(as.character(b_latin1, encoding = "latin-1", nul = NULL), c("caf\u00e9", "end"))
+
+  b_bad <- py_eval('b"a\\xff\\x00b"', convert = FALSE)
+  expect_error(as.character(b_bad, errors = "strict", nul = "|"), class = "python.builtin.UnicodeDecodeError")
+  expect_identical(as.character(b_bad, errors = "ignore", nul = "|"), "a|b")
+  expect_identical(as.character(b_bad, errors = "replace", nul = "|"), "a\ufffd|b")
+  expect_identical(as.character(b_bad, errors = "replace", nul = NULL), c("a\ufffd", "b"))
+  b_bad16 <- py_eval('b"a\\x00\\x00\\x00b"', convert = FALSE)
+  expect_identical(as.character(b_bad16, encoding = "utf-16-le", errors = "replace", nul = "|"), "a|\ufffd")
+
+  b_true <- py_eval('b"a\\x00b"', convert = TRUE)
+  expect_identical(as.character(b_true, nul = "|"), "a|b")
+  expect_identical(b_true$startswith(b_true), TRUE)
+  b_true_bad <- py_eval('b"a\\xff\\x00b"', convert = TRUE)
+  expect_error(as.character(b_true_bad, errors = "strict", nul = "|"), class = "python.builtin.UnicodeDecodeError")
+  expect_identical(b_true_bad$startswith(b_true_bad), TRUE)
+  expect_s3_class(b_bad$startswith(b_bad), "python.builtin.bool")
+})

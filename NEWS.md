@@ -22,6 +22,11 @@
 - Long Python error messages are no longer cut in the middle of a UTF-8
   character (@greglum, #1994).
 
+- `as.character()` for Python `bytes` objects now decodes using `encoding`
+  and `errors` before handling embedded NUL characters, fixing `nul`
+  replacement and splitting for non-UTF-8 encodings such as UTF-16 and
+  Latin-1 (@greglum).
+
 - Restoring an error with `py_last_error(last_err)` no longer breaks the
   report of the next Python error (@greglum, #1986).
 

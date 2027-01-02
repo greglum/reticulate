@@ -115,24 +115,14 @@ as.character.python.builtin.object <- function(x, ...) {
 as.character.python.builtin.bytes <-
   function(x, encoding = "utf-8", errors = "strict",
            nul = stop("Embedded NUL in string."), ...) {
-    local_conversion_scope(x, TRUE)
-    if(missing(nul))
-      # will throw an error if bytes contain embedded nul
-      x$decode(encoding = encoding, errors = errors)
-
-    else if(is.null(nul)) {
-      # split string at embedded nulls.
-      vapply(x$split(import("builtins")$bytes(list(0L))),
-             function(slice) slice$decode(encoding = encoding, errors = errors),
-             "")
-
-    } else {
-      # replace embedded nulls with supplied string
-      bt <- import("builtins", convert = FALSE)
-      nul <- bt$str(as.character(nul))$encode()
-      x$replace(bt$bytes(list(0L)), nul)$decode(encoding = encoding, errors = errors)
+    if (missing(nul)) {
+      local_conversion_scope(x, TRUE)
+      return(x$decode(encoding = encoding, errors = errors))
     }
 
+    local_conversion_scope(x, FALSE)
+    decoded <- x$decode(encoding = encoding, errors = errors)
+    as.character(decoded, nul = nul)
 }
 
 #' @export
