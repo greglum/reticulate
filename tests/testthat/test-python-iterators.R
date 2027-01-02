@@ -90,6 +90,75 @@ test_that("generator functions support a custom completed value", {
   expect_equal(iterate(gen), 11L:19L)
 })
 
+test_that("generator functions support Python object completed sentinels", {
+  skip_if_no_python()
+  bt <- import_builtins(convert = FALSE)
+  next_val <- function(gen) bt$`next`(gen)
+
+  for (prefetch in c(0L, 2L)) {
+    i <- 0L
+    gen <- py_iterator(function() {
+      i <<- i + 1L
+      if (i <= 2L) i else py_none()
+    }, completed = py_none(), prefetch = prefetch)
+    expect_identical(py_to_r(next_val(gen)), 1L)
+    expect_identical(py_to_r(next_val(gen)), 2L)
+    expect_error(next_val(gen), class = "python.builtin.StopIteration")
+  }
+
+  ns <- py_run_string(paste(
+    "class Equal:",
+    "  eq_calls = 0",
+    "  def __eq__(self, other):",
+    "    type(self).eq_calls += 1",
+    "    return True",
+    "sentinel, other = Equal(), Equal()",
+    sep = "\n"
+  ), local = TRUE, convert = FALSE)
+  i <- 0L
+  gen <- py_iterator(function() {
+    i <<- i + 1L
+    if (i == 1L) ns["other"] else if (i == 2L) 2L else ns["sentinel"]
+  }, completed = ns["sentinel"])
+  expect_identical(py_id(next_val(gen)), py_id(ns["other"]))
+  expect_identical(py_to_r(next_val(gen)), 2L)
+  expect_error(next_val(gen), class = "python.builtin.StopIteration")
+  expect_identical(py_to_r(ns["Equal"]$eq_calls), 0L)
+  expect_true(py_to_r(ns["sentinel"] == ns["other"]))
+  expect_identical(py_to_r(ns["Equal"]$eq_calls), 1L)
+
+  loaded <- FALSE
+  proxy <- reticulate:::new_module_proxy(
+    "math",
+    convert = TRUE,
+    module_hooks = list(before_load = function() loaded <<- TRUE)
+  )
+  expect_true(reticulate:::py_is_module_proxy(proxy))
+  gen_proxy <- py_iterator(function() proxy, completed = proxy)
+  expect_false(loaded)
+  expect_true(reticulate:::py_is_module_proxy(proxy))
+  expect_error(next_val(gen_proxy), class = "python.builtin.StopIteration")
+  expect_false(loaded)
+
+  i <- 0L
+  gen_null <- py_iterator(function() { i <<- i + 1L; if (i == 1L) py_none() else NULL })
+  expect_identical(py_id(next_val(gen_null)), py_id(py_none()))
+  expect_error(next_val(gen_null), class = "python.builtin.StopIteration")
+
+  i <- 0L
+  gen_none <- py_iterator(function() { i <<- i + 1L; if (i == 1L) NULL else py_none() }, completed = py_none())
+  expect_identical(py_id(next_val(gen_none)), py_id(py_none()))
+  expect_error(next_val(gen_none), class = "python.builtin.StopIteration")
+
+  i <- 0L
+  gen_err <- py_iterator(function() { i <<- i + 1L; if (i == 1L) 1L else stop("boom") }, completed = py_none())
+  expect_identical(py_to_r(next_val(gen_err)), 1L)
+  expect_warning(
+    expect_error(next_val(gen_err), class = "python.builtin.StopIteration"),
+    "Error occurred in generator: boom"
+  )
+})
+
 test_that("generator functions are always called on the main thread", {
   skip_if_no_python()
   gen <- py_iterator(sequence_generator(10L))

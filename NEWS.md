@@ -350,6 +350,10 @@
 - Python background threads can now pass a keyword argument named `f`
   to an R callback. Previously, Python raised a `TypeError`.
 
+- `py_iterator()` now recognizes a Python object `completed` sentinel (such as
+  `py_none()`) even when returned through a separate R wrapper, matching by
+  Python object identity without calling `__eq__` (@greglum).
+
 - R callbacks with `convert = FALSE` now propagate Python errors raised
   while converting keyword names. Previously, these errors could crash R.
   With `convert = TRUE`, Python can now catch errors caused by embedded NULs

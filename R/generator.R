@@ -72,6 +72,10 @@ py_iterator <- function(fn, completed = NULL, prefetch = 0L) {
     stop("fn must be an R function with no arguments")
   force(completed)
 
+  tools <- import("rpytools")
+  completed_id <- if (is_py_object(completed) && !py_is_module_proxy(completed))
+    py_id(completed)
+
   # wrap the function in an error handler
   # perform the sentinel check in R while we have the main thread,
   # rather than depending on `__eq__` dispatch in python
@@ -84,7 +88,11 @@ py_iterator <- function(fn, completed = NULL, prefetch = 0L) {
         completed
       }
     )
-    if (identical(val, completed)) {
+    if (identical(val, completed) ||
+        (!is.null(completed_id) &&
+         is_py_object(val) &&
+         !py_is_module_proxy(val) &&
+         identical(py_id(val), completed_id))) {
       bt <- import("builtins", convert = FALSE)
       signalCondition(bt$StopIteration())
     }
@@ -92,6 +100,5 @@ py_iterator <- function(fn, completed = NULL, prefetch = 0L) {
   }
 
   # create the generator
-  tools <- import("rpytools")
   tools$generator$RGenerator(wrapped_fn, as.integer(prefetch))
 }
