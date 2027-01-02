@@ -128,3 +128,50 @@ test_that("uv_run_tool() caches a managed uv without rebuilding its path", {
       expect_identical(Sys.getenv("RETICULATE_UV"), "managed")
   })
 })
+
+test_that("uv_run_tool() caches vector and empty python_version constraints", {
+  globals <- reticulate:::.globals
+  old_cache <- globals$cached_uv_run_tool_python_version
+  withr::defer(globals$cached_uv_run_tool_python_version <- old_cache)
+  globals$cached_uv_run_tool_python_version <- NULL
+
+  list_calls <- 0L
+  run_with <- function(python_version) {
+    uv_run_tool("example", python_version = python_version)
+  }
+
+  testthat::with_mocked_bindings(
+    {
+      expect_identical(run_with(c(">=3.10", "<3.13")), "3.12.8")
+      expect_identical(run_with(c(">=3.10", "<3.13")), "3.12.8")
+      expect_identical(run_with(">=3.10,<3.13"), "3.12.8")
+      expect_identical(run_with(">=3.10, <3.13"), "3.12.8")
+      expect_identical(list_calls, 1L)
+
+      expect_identical(run_with(c(">=3.10", "<3.12")), "3.11.9")
+      expect_identical(run_with(c(">=3.10", "<3.12")), "3.11.9")
+      expect_identical(list_calls, 2L)
+
+      expect_identical(run_with("3.10"), "3.10.14")
+      expect_identical(run_with("3.10"), "3.10.14")
+      expect_identical(list_calls, 3L)
+
+      expect_identical(run_with(NULL), "3.12.8")
+      expect_identical(run_with(character()), "3.12.8")
+      expect_identical(run_with(""), "3.12.8")
+      expect_identical(run_with(c("", " ")), "3.12.8")
+      expect_identical(list_calls, 4L)
+
+      expect_error(run_with("default"), "could not be satisfied", fixed = TRUE)
+    },
+    uv_binary = function(...) "uv",
+    uv_python_list = function(...) {
+      list_calls <<- list_calls + 1L
+      list(version = c("3.12.8", "3.11.9", "3.10.14"))
+    },
+    uv_exec = function(command, ...) {
+      command[[match("--python", command) + 1L]]
+    },
+    .package = "reticulate"
+  )
+})

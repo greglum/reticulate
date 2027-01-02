@@ -32,6 +32,10 @@
 - If a virtual environment lacks pip, `virtualenv_install()` and `py_install()`
   now show how to run `ensurepip` with that environment's Python (#963).
 
+- `uv_run_tool()` now supports character vectors of Python version constraints
+  in `python_version` (for example, `c(">=3.10", "<3.13")`) as well as empty
+  constraint values (@greglum).
+
 - Attribute access is much faster now. Reading scalar Python attributes
   with `$` or `[[` took about 70% less time in local benchmarks. The default
   `$`, `[[`, and `[` methods for Python objects and `$` for modules now skip a

@@ -355,7 +355,11 @@ uv_run_tool <- function(tool,
   exclude_newer <- format_exclude_newer(exclude_newer)
   uv <- uv_binary()
 
-  key <- python_version %||% "default"
+  key <- as.character(python_version %||% "")
+  key <- trimws(unlist(strsplit(key, ",", fixed = TRUE)))
+  key <- key[nzchar(key)]
+  # "," cannot match any normalized constraint and avoids colliding with "default".
+  key <- if (length(key)) paste(key, collapse = ",") else ","
   python <- .globals$cached_uv_run_tool_python_version[[key]]
   if (is.null(python)) {
     pythons <- uv_python_list(uv, native_windows = FALSE)
