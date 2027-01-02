@@ -375,3 +375,52 @@ test_that("Python output works as a text stream without a console", {
   expect_false(py_to_r(stream$closed))
   expect_false(py_has_attr(stream, "buffer"))
 })
+
+test_that("py_suppress_warnings() suppresses Python warnings and restores filters", {
+  skip_if_no_python()
+
+  w <- import("warnings", convert = FALSE)
+  bt <- import_builtins(convert = FALSE)
+  ctx <- w$catch_warnings()
+  ctx$`__enter__`()
+  withr::defer(ctx$`__exit__`(NULL, NULL, NULL))
+
+  w$simplefilter("always")
+  saved_id <- py_id(w$filters)
+  saved <- bt$list(w$filters)
+
+  calls <- 0L
+  out <- py_capture_output(res <- withVisible(py_suppress_warnings({
+    calls <- calls + 1L
+    w$warn("user msg", bt$UserWarning)
+    w$warn("dep msg", bt$DeprecationWarning)
+    invisible(42L)
+  })))
+  expect_identical(out, "")
+  expect_identical(calls, 1L)
+  expect_identical(res, list(value = 42L, visible = FALSE))
+  expect_identical(py_id(w$filters), saved_id)
+  expect_true(py_bool(w$filters == saved))
+
+  nested <- py_capture_output(py_suppress_warnings({
+    py_suppress_warnings(w$warn("inner msg", bt$UserWarning))
+    w$warn("outer msg", bt$UserWarning)
+  }))
+  expect_identical(nested, "")
+  expect_identical(py_id(w$filters), saved_id)
+  expect_match(py_capture_output(w$warn("after msg", bt$UserWarning)), "after msg", fixed = TRUE)
+
+  w$simplefilter("error")
+  err_id <- py_id(w$filters)
+  err_saved <- bt$list(w$filters)
+  warnings <- "caller"
+  res_vis <- withVisible(py_suppress_warnings({ w$warn("ignored", bt$UserWarning); warnings }))
+  expect_identical(res_vis, list(value = "caller", visible = TRUE))
+  expect_identical(py_id(w$filters), err_id)
+  expect_error(py_suppress_warnings(stop("r boom")), "r boom")
+  expect_identical(py_id(w$filters), err_id)
+  expect_error(py_suppress_warnings(py_run_string("raise ValueError('py boom')", local = TRUE)), "py boom")
+  expect_identical(py_id(w$filters), err_id)
+  expect_true(py_bool(w$filters == err_saved))
+  expect_error(w$warn("still error", bt$UserWarning), "still error")
+})

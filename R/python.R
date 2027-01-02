@@ -1129,7 +1129,10 @@ py_suppress_warnings <- function(expr) {
 
   # evaluate while ignoring python warnings
   warnings <- import("warnings")
-  with(warnings$catch_warnings(), expr)
+  with(warnings$catch_warnings(), {
+    warnings$simplefilter("ignore")
+    force(expr)
+  })
 }
 
 

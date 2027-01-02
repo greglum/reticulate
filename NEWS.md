@@ -13,6 +13,9 @@
 - Nested calls to `py_capture_output()` now work with Python loggers that
   read directly from `sys.stderr`, including dill's logger.
 
+- `py_suppress_warnings()` now suppresses Python warnings while preserving
+  and restoring existing warning filters (@greglum).
+
 - Passing R lists to Python and constructing Python tuples and dictionaries
   with `tuple()` and `py_dict()` now take less time and allocate fewer R
   objects.
