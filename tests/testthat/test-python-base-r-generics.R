@@ -194,3 +194,39 @@ test_that("[ passes through python objects", {
   expect_equal(py_to_r(x[NA:ip]), array(0:2))
 
 })
+
+
+test_that("length() propagates __len__() errors for list, tuple, and dict subclasses", {
+  skip_if_no_python()
+
+  ns <- py_run_string("
+class GoodList(list):
+    def __len__(self): return super().__len__() + 1
+class GoodTuple(tuple):
+    def __len__(self): return super().__len__() + 1
+class GoodDict(dict):
+    def __len__(self): return super().__len__() + 1
+class BadList(list):
+    def __len__(self): raise RuntimeError('boom list')
+class BadTuple(tuple):
+    def __len__(self): raise RuntimeError('boom tuple')
+class BadDict(dict):
+    def __len__(self): raise RuntimeError('boom dict')
+exact = {'list': [1, 2], 'tuple': (1, 2), 'dict': {'a': 1}}
+good = {'list': GoodList([1, 2]), 'tuple': GoodTuple((1, 2)), 'dict': GoodDict(a=1)}
+bad = {'list': BadList([1, 2]), 'tuple': BadTuple((1, 2)), 'dict': BadDict(a=1)}
+", local = TRUE, convert = FALSE)
+
+  for (kind in c("list", "tuple", "dict")) {
+    expected_exact <- if (kind == "dict") 1L else 2L
+    expect_identical(length(ns$exact[[kind]]), expected_exact)
+    expect_identical(length(ns$good[[kind]]), expected_exact + 1L)
+
+    obj <- ns$bad[[kind]]
+    expect_error(length(obj), paste("boom", kind))
+    expect_identical(py_eval("1 + 1"), 2L)
+    expect_identical(py_len(obj, default = 99L), 99L)
+    expect_identical(py_eval("1 + 1"), 2L)
+    expect_error(py_len(obj), paste("boom", kind))
+  }
+})

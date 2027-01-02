@@ -25,6 +25,10 @@
 - Restoring an error with `py_last_error(last_err)` no longer breaks the
   report of the next Python error (@greglum, #1986).
 
+- `length()` on a Python `list`, `tuple`, or `dict` subclass whose
+  `__len__()` raises an exception now reports that error immediately instead
+  of returning `-1` and failing the next Python call (@greglum).
+
 - On macOS and Linux, `install_python()` now respects `PYTHON_CONFIGURE_OPTS`
   and `PYTHON_CFLAGS`. If either is set, it warns and ignores `optimized`
   (#1799).

@@ -4389,8 +4389,12 @@ void py_dict_set_item(PyObjectRef dict, RObject key, RObject val) {
 int py_dict_length(PyObjectRef dict) {
   GILScope _gil;
 
-  if (!PyDict_CheckExact(dict))
-    return PyObject_Size(dict);
+  if (!PyDict_CheckExact(dict)) {
+    Py_ssize_t size = PyObject_Size(dict);
+    if (size == -1)
+      throw PythonException(py_fetch_error());
+    return size;
+  }
 
   return PyDict_Size(dict);
 
@@ -4456,8 +4460,12 @@ PyObjectRef py_tuple(const List& items, bool convert) {
 // [[Rcpp::export]]
 int py_tuple_length(PyObjectRef tuple) {
   GILScope _gil;
-  if (!PyTuple_CheckExact(tuple))
-    return PyObject_Size(tuple);
+  if (!PyTuple_CheckExact(tuple)) {
+    Py_ssize_t size = PyObject_Size(tuple);
+    if (size == -1)
+      throw PythonException(py_fetch_error());
+    return size;
+  }
 
   return PyTuple_Size(tuple);
 
@@ -5621,10 +5629,13 @@ SEXP py_list_length(PyObjectRef x) {
   GILScope _gil;
 
   Py_ssize_t value;
-  if (PyList_CheckExact(x))
+  if (PyList_CheckExact(x)) {
     value = PyList_Size(x);
-  else
+  } else {
     value = PyObject_Size(x);
+    if (value == -1)
+      throw PythonException(py_fetch_error());
+  }
 
   if (value <= static_cast<Py_ssize_t>(INT_MAX))
     return Rf_ScalarInteger((int) value);
