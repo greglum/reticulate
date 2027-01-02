@@ -44,6 +44,75 @@ test_that("embedding a venv preserves its environment and base prefixes", {
   }
 })
 
+test_that("virtualenv_create(packages = FALSE, requirements = ) uses the child Python", {
+  starter <- Find(can_be_virtualenv_starter, virtualenv_starter(all = TRUE)$path)
+  skip_if(is.null(starter), "requires a Python starter for virtual environments")
+
+  root <- withr::local_tempdir()
+  child <- file.path(root, "child venv")
+  requirements <- withr::local_tempfile(fileext = ".txt", lines = "# offline")
+  testthat::local_mocked_bindings(check_forbidden_install = function(...) NULL)
+  run <- function(...) suppressMessages(capture.output(virtualenv_create(...)))
+
+  calls <- list()
+  record_pip <- function(python, packages = NULL, ..., requirements = NULL) {
+    calls[[length(calls) + 1L]] <<- list(python = python, packages = packages, requirements = requirements)
+    invisible(packages)
+  }
+
+  testthat::with_mocked_bindings(pip_install = record_pip, {
+    run(child, python = starter, packages = FALSE, requirements = requirements)
+    expect_identical(calls, list(list(python = virtualenv_python(child), packages = NULL, requirements = requirements)))
+    expect_true(file.exists(calls[[1L]]$python))
+    expect_false(identical(calls[[1L]]$python, starter))
+    run(child, python = starter, packages = FALSE, requirements = requirements)
+    expect_length(calls, 1L)
+  })
+
+  if (python_has_module(starter, "venv")) {
+    no_pip <- file.path(root, "no pip venv")
+    msgs <- character()
+    err <- withCallingHandlers(
+      tryCatch(capture.output(virtualenv_create(
+        no_pip, python = starter, module = "venv",
+        packages = FALSE, requirements = requirements, extra = "--without-pip"
+      )), error = conditionMessage),
+      message = function(m) { msgs <<- c(msgs, conditionMessage(m)); invokeRestart("muffleMessage") }
+    )
+    expect_match(err, "Error installing package\\(s\\):")
+    pip_cmd <- grep(" -m pip ", msgs, fixed = TRUE, value = TRUE)
+    expect_true(any(grepl(virtualenv_python(no_pip), pip_cmd, fixed = TRUE)))
+    expect_false(any(grepl(starter, pip_cmd, fixed = TRUE)))
+  }
+
+  fake_starter <- file.path(root, "starter", "python3")
+  testthat::local_mocked_bindings(
+    check_can_be_virtualenv_starter = function(...) invisible(TRUE),
+    system2t = function(...) 0L, pip_install = record_pip
+  )
+  for (windows in c(FALSE, TRUE)) {
+    testthat::with_mocked_bindings(is_windows = function() windows, {
+      for (module in c("venv", "virtualenv")) {
+        calls <- list()
+        env <- file.path(root, paste("mock", module, windows))
+        run(env, python = fake_starter, module = module, packages = FALSE,
+            requirements = requirements, pip_version = if (module == "virtualenv") FALSE)
+        expect_identical(calls, list(list(python = virtualenv_python(env), packages = NULL, requirements = requirements)))
+        expect_true(endsWith(calls[[1L]]$python, if (windows) "/Scripts/python.exe" else "/bin/python"))
+      }
+    })
+  }
+  calls <- list()
+  run(file.path(root, "no install"), python = fake_starter, module = "venv", packages = FALSE)
+  expect_length(calls, 0L)
+  default_env <- file.path(root, "default pkgs")
+  run(default_env, python = fake_starter, module = "venv")
+  expect_identical(calls, list(
+    list(python = virtualenv_python(default_env), packages = c("pip", "wheel", "setuptools"), requirements = NULL),
+    list(python = virtualenv_python(default_env), packages = "numpy", requirements = NULL)
+  ))
+})
+
 test_that("Windows Qt plugins are selected from the active venv", {
   skip_if_not(is_windows())
   venv <- withr::local_tempdir()

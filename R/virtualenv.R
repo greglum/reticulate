@@ -190,10 +190,11 @@ virtualenv_create <- function(
   if (missing(packages) && !is.null(requirements))
     packages <- NULL
 
+  python <- virtualenv_python(envname)
+
   # upgrade pip and friends after creating the environment
   # (since the version bundled with virtualenv / venv may be stale)
   if (!identical(packages, FALSE)) {
-    python <- virtualenv_python(envname)
     # first upgrade pip and friends
     writef("Installing packages: pip, wheel, setuptools")
     pip_install(python, c("pip", "wheel", "setuptools"),
