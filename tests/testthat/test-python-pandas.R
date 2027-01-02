@@ -297,8 +297,13 @@ test_that("py_to_r preserves a Series index as names", {
 test_that("contiguous Series indexes avoid a Python list of labels", {
   skip_if_no_pandas()
   pd <- import("pandas", convert = FALSE)
+  np <- import("numpy", convert = FALSE)
   n <- 100000L
-  for (index in list(pd$RangeIndex(n), pd$RangeIndex(n + 7L, 7L, -1L))) {
+  for (index in list(
+    pd$RangeIndex(n),
+    pd$RangeIndex(n + 7L, 7L, -1L),
+    pd$Index(np$arange(0L, n, dtype = "int64") * np$array(2L, dtype = "int64"))
+  )) {
     x <- pd$Series(1, index = index)
     invisible(py_to_r(x))
     peak <- peak_python_allocations(result <- py_to_r(x))

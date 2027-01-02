@@ -83,3 +83,58 @@ test_that("integer row names survive when NumPy loads after initialization", {
   }, python = py_exe(), delay_numpy = TRUE)
   expect_identical(labels, 2000:1)
 })
+
+test_that("plain integer pandas Series indexes preserve exact names", {
+  skip_if_no_pandas()
+  skip_if_not(py_numpy_available())
+  pd <- import("pandas", convert = FALSE)
+  np <- import("numpy", convert = FALSE)
+  series_names <- function(index) {
+    names(py_to_r(pd$Series(seq_len(py_len(index)), index = index)))
+  }
+
+  # Large plain NumPy-backed integer indexes and empty index.
+  n <- 5000L
+  for (dt in c("int64", "int32", "uint64")) {
+    arr <- np$arange(0L, n, dtype = dt) * np$array(2L, dtype = dt)
+    expect_identical(series_names(pd$Index(arr)), as.character(seq.int(0L, by = 2L, length.out = n)))
+  }
+  expect_null(series_names(pd$Index(np$array(integer(), dtype = "int64"))))
+
+  # Exact R integer bounds pass; INT_MIN, uint64 extremes, and >2^53 stay exact.
+  bounds <- c(-2147483647L, 0L, 2147483647L)
+  expect_identical(series_names(pd$Index(np$array(bounds, dtype = "int64"))), as.character(bounds))
+  expect_identical(series_names(pd$Index(np$array(c(-2147483648, 1), dtype = "int32"))), c("-2147483648", "1"))
+  expect_identical(series_names(pd$Index(np$array(c(-2147483648, 1), dtype = "int64"))), c("-2147483648", "1"))
+  ns <- py_run_string(paste(
+    "def _make():",
+    "  import pandas as pd, numpy as np",
+    "  u64 = np.array([0, 2**31, 2**64 - 1], dtype='uint64')",
+    "  big = np.array([2**53 + 1, 2**53 + 3], dtype='int64')",
+    "  class _SubIdx(pd.Index):",
+    "    def __new__(cls, data):",
+    "      obj = object.__new__(cls)",
+    "      obj._data = np.asarray(data, dtype='int64')",
+    "      obj._id = object(); obj._name = None",
+    "      return obj",
+    "    def map(self, mapper, na_action=None):",
+    "      return pd.Index(['sub_' + str(v) for v in self._data])",
+    "  return u64, big, _SubIdx([1, 2])",
+    "u64, big, sub = _make()",
+    sep = "\n"
+  ), local = TRUE, convert = FALSE)
+  expect_identical(series_names(pd$Index(ns$u64)), c("0", "2147483648", "18446744073709551615"))
+  expect_identical(series_names(pd$Index(ns$big)), c("9007199254740993", "9007199254740995"))
+
+  # Controls: RangeIndex, MultiIndex, nullable Int64, string, and Index subclass.
+  expect_identical(series_names(pd$RangeIndex(100L, 103L)), c("100", "101", "102"))
+  expect_identical(series_names(pd$MultiIndex$from_tuples(list(tuple("a", 1L), tuple("b", 2L)))), c("('a', 1)", "('b', 2)"))
+  builtins <- import_builtins(convert = FALSE)
+  nullable_idx <- pd$Index(list(1L, NULL, 3L), dtype = "Int64")
+  expect_identical(
+    series_names(nullable_idx),
+    py_to_r(builtins$list(nullable_idx$map(builtins$str)))
+  )
+  expect_identical(series_names(pd$Index(c("x", "y"))), c("x", "y"))
+  expect_identical(series_names(ns$sub), c("sub_1", "sub_2"))
+})

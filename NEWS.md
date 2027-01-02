@@ -184,6 +184,12 @@
 - Converting a pandas DataFrame with an integer index now keeps the labels
   as integer row names. Previously, label 100000 became "1e+05" (@greglum, #2001).
 
+- `py_to_r()` now converts plain NumPy-backed integer pandas indexes for
+  Series names and DataFrame column names faster and with less Python memory
+  by deferring string formatting in R instead of calling `index.map(str)` in
+  Python. Values outside R's non-missing integer range still fall back to
+  Python formatting (@greglum).
+
 - `r_to_py()` now converts large data frames with integer row names faster
   and with lower Python memory use by building the `int64` pandas `Index` from
   a NumPy array instead of a Python list (@greglum).

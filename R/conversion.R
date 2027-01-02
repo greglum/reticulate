@@ -183,6 +183,12 @@ pandas_range_index_classes <- c("pandas.core.indexes.range.RangeIndex",
                                 "pandas.indexes.range.RangeIndex",
                                 "pandas.RangeIndex")
 
+pandas_plain_index_classes <- c("pandas.core.indexes.base.Index",
+                                "pandas.indexes.base.Index",
+                                "pandas.core.indexes.numeric.Int64Index",
+                                "pandas.core.indexes.numeric.UInt64Index",
+                                "pandas.Index")
+
 pandas_index_names <- function(index) {
   if (inherits(index, pandas_range_index_classes)) {
     n <- py_len(index)
@@ -197,6 +203,37 @@ pandas_index_names <- function(index) {
     if (is.integer(first) && is.integer(last) &&
         isTRUE(abs(as.double(last) - first) == n - 1L))
       return(as.character(first:last))
+  } else if (class(index)[[1L]] %in% pandas_plain_index_classes) {
+    dtype <- py_get_attr(index, "dtype", silent = TRUE)
+    if (!is.null(dtype) && inherits(dtype, "numpy.dtype")) {
+      kind <- as_r_value(py_get_attr(dtype, "kind", silent = TRUE))
+      if (is.character(kind) && length(kind) == 1L && kind %in% c("i", "u")) {
+        n <- py_len(index)
+        if (!n)
+          return(character())
+
+        vals <- py_get_attr(index, "values", silent = TRUE)
+        if (!is.null(vals) && identical(class(vals)[[1L]], "numpy.ndarray")) {
+          r_vals <- as_r_value(vals)
+          # Reject classed results (e.g. opt-in integer64) so Python formats them.
+          if (!is.object(r_vals) && identical(length(dim(r_vals)), 1L)) {
+            if (is.integer(r_vals)) {
+              if (!anyNA(r_vals)) {
+                dim(r_vals) <- NULL
+                return(as.character(r_vals))
+              }
+            } else if (is.double(r_vals)) {
+              # +-2^31 - 1 are exact in double, so out-of-range int64/uint64
+              # values (including -2^31, >2^53, and 2^64 - 1) never narrow.
+              rng <- range(r_vals)
+              if (isTRUE(rng[[1L]] >= -.Machine$integer.max &&
+                         rng[[2L]] <= .Machine$integer.max))
+                return(as.character(as.integer(r_vals)))
+            }
+          }
+        }
+      }
+    }
   }
 
   bt <- import("builtins")
